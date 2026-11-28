@@ -1,0 +1,5 @@
+.build/
+build/
+Mirror.app/
+Mirror.dmg
+.DS_Store
