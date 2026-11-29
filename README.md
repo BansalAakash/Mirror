@@ -5,7 +5,7 @@ A tiny macOS menu bar mirror. Click the icon to see yourself. Click anywhere els
 - Mirrored (like a real mirror) camera view in a popover under the menu bar icon.
 - Camera runs only while the mirror is open, so the green light goes off when it closes.
 - Right-click the icon → **Quit Mirror**.
-- Opening the app from Spotlight or Finder pops the mirror open.
+- Launches quietly into the menu bar (camera stays off until you click the mirror icon); reopening from Spotlight or Finder also opens the mirror.
 
 ## Install
 

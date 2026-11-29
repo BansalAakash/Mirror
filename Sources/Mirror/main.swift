@@ -51,18 +51,23 @@ final class MirrorView: NSView {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
-    let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    var statusItem: NSStatusItem!
     let popover = NSPopover()
     let session = AVCaptureSession()
     let sessionQueue = DispatchQueue(label: "mirror.camera")
     var mirrorView: MirrorView!
     var configured = false
+    var globalClickMonitor: Any?
+    var localEventMonitor: Any?
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        // Default near the right side of the menu bar so the icon isn't hidden behind a MacBook notch.
+        UserDefaults.standard.register(defaults: [
+            "NSStatusItem Preferred Position Item-0": 200.0
+        ])
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem.button {
-            let image = NSImage(systemSymbolName: "person.crop.square", accessibilityDescription: "Mirror")
-            image?.isTemplate = true
-            button.image = image
+            button.image = makeMenuBarIcon()
             button.toolTip = "Mirror"
             button.target = self
             button.action = #selector(statusClicked(_:))
@@ -77,12 +82,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         vc.view = mirrorView
         popover.contentViewController = vc
         popover.contentSize = mirrorView.frame.size
-        popover.behavior = .transient   // any click outside closes it
+        popover.behavior = .applicationDefined
         popover.animates = true
         popover.delegate = self
-
-        // Launched by hand (Finder, Spotlight): show the mirror right away so it visibly opens.
-        DispatchQueue.main.async { self.showMirror() }
     }
 
     // Opening the app again from Spotlight or Finder drops the mirror down.
@@ -91,9 +93,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return false
     }
 
+    func applicationDidResignActive(_ notification: Notification) {
+        guard popover.isShown,
+              AVCaptureDevice.authorizationStatus(for: .video) != .notDetermined else { return }
+        closeMirror()
+    }
+
     @objc func statusClicked(_ sender: NSStatusBarButton) {
         if NSApp.currentEvent?.type == .rightMouseUp {
-            popover.performClose(nil)
+            closeMirror()
             let menu = NSMenu()
             menu.addItem(withTitle: "Quit Mirror", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
             statusItem.menu = menu
@@ -101,18 +109,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             statusItem.menu = nil
             return
         }
-        if popover.isShown { popover.performClose(nil) } else { showMirror() }
+        if popover.isShown { closeMirror() } else { showMirror() }
     }
 
     func showMirror() {
         guard let button = statusItem.button, !popover.isShown else { return }
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        guard popover.isShown else { return }
         popover.contentViewController?.view.window?.makeKey()
+        installDismissMonitors()
         startCamera()
     }
 
+    func closeMirror() {
+        if popover.isShown { popover.performClose(nil) }
+    }
+
+    func installDismissMonitors() {
+        removeDismissMonitors()
+        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            guard let self,
+                  AVCaptureDevice.authorizationStatus(for: .video) != .notDetermined else { return }
+            self.closeMirror()
+        }
+        localEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
+            guard let self, self.popover.isShown else { return event }
+            if event.type == .keyDown {
+                if event.keyCode == 53 {
+                    self.closeMirror()
+                    return nil
+                }
+                return event
+            }
+            let popoverWindow = self.popover.contentViewController?.view.window
+            let buttonWindow = self.statusItem.button?.window
+            if event.window != popoverWindow && event.window != buttonWindow {
+                self.closeMirror()
+            }
+            return event
+        }
+    }
+
+    func removeDismissMonitors() {
+        if let monitor = globalClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalClickMonitor = nil
+        }
+        if let monitor = localEventMonitor {
+            NSEvent.removeMonitor(monitor)
+            localEventMonitor = nil
+        }
+    }
+
     func popoverDidClose(_ notification: Notification) {
+        removeDismissMonitors()
         sessionQueue.async { if self.session.isRunning { self.session.stopRunning() } }
     }
 
@@ -123,6 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { granted in
                 DispatchQueue.main.async {
+                    guard self.popover.isShown else { return }
                     if granted { self.runSession() } else { self.showDenied() }
                 }
             }
@@ -165,6 +217,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if session.canAddInput(input) { session.addInput(input) }
         session.commitConfiguration()
         return true
+    }
+
+    func makeMenuBarIcon() -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+            NSColor.black.setStroke()
+
+            let oval = NSBezierPath(ovalIn: NSRect(x: 4.2, y: 4.9, width: 9.6, height: 11.2))
+            oval.lineWidth = 1.4
+            oval.stroke()
+
+            let stand = NSBezierPath()
+            stand.move(to: NSPoint(x: 9.0, y: 4.9))
+            stand.line(to: NSPoint(x: 9.0, y: 2.1))
+            stand.move(to: NSPoint(x: 5.7, y: 2.1))
+            stand.line(to: NSPoint(x: 12.3, y: 2.1))
+            stand.lineWidth = 1.4
+            stand.lineCapStyle = .round
+            stand.stroke()
+
+            let gleam1 = NSBezierPath()
+            gleam1.move(to: NSPoint(x: 6.7, y: 9.7))
+            gleam1.line(to: NSPoint(x: 10.2, y: 13.2))
+            gleam1.lineWidth = 1.25
+            gleam1.lineCapStyle = .round
+            gleam1.stroke()
+
+            let gleam2 = NSBezierPath()
+            gleam2.move(to: NSPoint(x: 8.6, y: 7.7))
+            gleam2.line(to: NSPoint(x: 11.0, y: 10.1))
+            gleam2.lineWidth = 1.15
+            gleam2.lineCapStyle = .round
+            gleam2.stroke()
+
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Mirror"
+        return image
     }
 
     @objc func openCameraSettings() {
